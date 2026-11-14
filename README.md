@@ -62,6 +62,7 @@ python3 -m http.server 8911 --bind 127.0.0.1
 ## Don't touch
 
 - The `yapp.v2` storage key. Renaming it makes existing logs look lost. If the data shape ever has to change, migrate on load the way `migrateLegacy()` moves the first version's `legs.v1` data, and leave the old key in place as a backup.
+- The cache cleanup in `sw.js` deletes only caches named `yapp-…`. Every app on keli69420.github.io shares one cache storage, so a worker that deletes every cache but its own wipes the other apps' offline copies. Keep the prefix on `CACHE` and on the filter.
 
 ## Known limits
 

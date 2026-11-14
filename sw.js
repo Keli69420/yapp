@@ -13,7 +13,8 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      // Only our own old copies: every app on keli69420.github.io shares this cache storage.
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("yapp-") && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
