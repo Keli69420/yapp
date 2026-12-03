@@ -3,6 +3,7 @@ import {
   nextLogged, lastExerciseBefore, knownExercises, newExercise, beats, fmtSet, fmtDate, parseNum,
   weekdayName, todayIso, migrateLegacy, weeksAgoLabel, weeklyTotals, statsForType, sparkPoints,
   sessionSummary, reopenSession, stopSession, addPushups, weekPushups, dailyPushups, wallSitCount,
+  wallSitSec, wallSitSuggestion,
 } from "./logic.js";
 
 const KEY = "yapp.v2";
@@ -134,11 +135,23 @@ function rowHtml(ex, i, j, set, lastSet) {
     </div>`;
 }
 
+// Tick it to log the time shown, or type his own time, which ticks it too.
 function wallSitHtml(ex, i) {
+  const sec = wallSitSec(ex);
   return `
-    <button class="wsit" type="button" role="checkbox" data-act="wallsit" data-ex="${i}" aria-checked="${Boolean(ex.wallsit)}" aria-label="Wall sit 2 min after ${esc(ex.name)}">
-      <span class="wbox">${TICK}</span><span>Wall sit 2 min</span>
-    </button>`;
+    <div class="wsit${sec == null ? "" : " on"}">
+      <button class="wtick" type="button" role="checkbox" data-act="wallsit" data-ex="${i}" aria-checked="${sec != null}" aria-label="Wall sit after ${esc(ex.name)}">
+        <span class="wbox">${TICK}</span><span>Wall sit</span>
+      </button>
+      <input class="wsec" data-ex="${i}" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" aria-label="Wall sit after ${esc(ex.name)}, seconds" value="${sec ?? wallSitSuggestion(sessions, ex.name, date)}">
+      <span class="wunit">sec</span>
+    </div>`;
+}
+
+function showWallSit(pill, ex) {
+  const on = wallSitSec(ex) != null;
+  pill.classList.toggle("on", on);
+  pill.querySelector(".wtick").setAttribute("aria-checked", String(on));
 }
 
 function blockHtml(ex, i) {
@@ -470,9 +483,12 @@ main.addEventListener("click", (e) => {
     document.getElementById("puminus").disabled = !pushups[date];
   } else if (act === "wallsit") {
     const ex = session.exercises[Number(btn.dataset.ex)];
-    if (ex.wallsit) delete ex.wallsit;
-    else ex.wallsit = true;
-    btn.setAttribute("aria-checked", String(Boolean(ex.wallsit)));
+    const pill = btn.closest(".wsit");
+    const field = pill.querySelector(".wsec");
+    if (wallSitSec(ex) != null) delete ex.wallsit;
+    else ex.wallsit = parseNum(field.value) || wallSitSuggestion(sessions, ex.name, date);
+    if (ex.wallsit) field.value = ex.wallsit;
+    showWallSit(pill, ex);
     changed();
   } else if (act === "rmset") {
     const sets = session.exercises[Number(btn.dataset.ex)].sets;
@@ -595,6 +611,15 @@ main.addEventListener("input", (e) => {
     changed();
     return;
   }
+  if (el.matches(".wsec")) {
+    const ex = session.exercises[Number(el.dataset.ex)];
+    const sec = parseNum(el.value);
+    if (sec) ex.wallsit = sec;
+    else delete ex.wallsit;
+    showWallSit(el.closest(".wsit"), ex);
+    changed();
+    return;
+  }
   if (!el.matches(".f")) return;
   const rowEl = el.closest(".row");
   const ex = session.exercises[Number(rowEl.dataset.ex)];
@@ -610,7 +635,7 @@ main.addEventListener("input", (e) => {
 // down on mouseup, so that first mouseup has to be cancelled too.
 let justFocused = null;
 main.addEventListener("focusin", (e) => {
-  if (!e.target.matches(".f")) return;
+  if (!e.target.matches(".f, .wsec")) return;
   justFocused = e.target;
   e.target.setSelectionRange(0, e.target.value.length);
 });
@@ -625,6 +650,11 @@ main.addEventListener("mouseup", (e) => {
 // A field that doesn't hold a number goes blank when he leaves it, matching what was saved.
 main.addEventListener("focusout", (e) => {
   if (e.target.matches(".f") && parseNum(e.target.value) === null) e.target.value = "";
+  // A wall sit time he cleared goes back to the suggestion, unticked.
+  if (e.target.matches(".wsec") && !parseNum(e.target.value)) {
+    const ex = sessions[sessionKey(date, type)]?.exercises[Number(e.target.dataset.ex)];
+    if (ex) e.target.value = wallSitSuggestion(sessions, ex.name, date);
+  }
 });
 
 pagesEl.addEventListener("click", (e) => {

@@ -120,8 +120,9 @@ export function tidy(sessions, today) {
   return out;
 }
 
-// Leg day: a 2 min wall sit between exercises, up until Calves. It is only a tick saved on
-// the exercise it follows (`wallsit: true`): it never counts as a set, a PR or progress.
+// Leg day: a wall sit between exercises, up until Calves. It is saved on the exercise it
+// follows as the seconds he held it (`wallsit: 90`); ones ticked before times existed are
+// `wallsit: true` and count as 2 min. It never counts as a set, a PR or progress.
 // Returns how many exercises from the top get one. If Calves is gone, it stops at whatever
 // comes after Calves in the default list.
 export function wallSitCount(session) {
@@ -130,6 +131,26 @@ export function wallSitCount(session) {
   const stop = new Set(names.slice(names.indexOf("Calves")).map((n) => n.toLowerCase()));
   const i = session.exercises.findIndex((e) => stop.has(e.name.trim().toLowerCase()));
   return i === -1 ? session.exercises.length : i;
+}
+
+export const WALL_SIT_SEC = 120;
+export const wallSitSec = (exercise) => (exercise.wallsit === true ? WALL_SIT_SEC : typeof exercise.wallsit === "number" && exercise.wallsit > 0 ? exercise.wallsit : null);
+
+// What the time field shows before he ticks it: his last wall sit after this exercise, else
+// his last wall sit at all, else 2 min.
+export function wallSitSuggestion(all, name, date) {
+  const earlier = realSessions(all).filter((s) => s.type === "legs" && s.date < date).sort(byDate).reverse();
+  const key = name.trim().toLowerCase();
+  let latest = null;
+  for (const session of earlier) {
+    for (const e of session.exercises) {
+      const sec = wallSitSec(e);
+      if (sec == null) continue;
+      if (e.name.trim().toLowerCase() === key) return sec;
+      latest ??= sec;
+    }
+  }
+  return latest ?? WALL_SIT_SEC;
 }
 
 // Leg day always starts with this and ends with its reminders, whatever the last session

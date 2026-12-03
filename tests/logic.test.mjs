@@ -6,6 +6,7 @@ import {
   fmtSet, parseNum, fmtDate, weekdayName, todayIso, migrateLegacy, weekStart, weeksAgo,
   weeksAgoLabel, weeklyTotals, exerciseStats, statsForType, sparkPoints, sessionSummary,
   reopenSession, stopSession, addPushups, weekPushups, dailyPushups, wallSitCount,
+  wallSitSec, wallSitSuggestion, WALL_SIT_SEC,
 } from "../logic.js";
 
 const set = (kg, val) => ({ kg, val });
@@ -861,4 +862,57 @@ test("notes and wall sit ticks don't copy, and Hips stays without sets", () => {
   assert.equal(next.note, "");
   assert.equal(next.exercises[0].wallsit, undefined);
   assert.deepEqual(next.exercises.at(-1).sets, []);
+});
+
+/* ---------- wall sit: his own time ---------- */
+
+const held = (e, sec) => ({ ...e, wallsit: sec });
+
+test("wallSitSec: his time, 2 min for an old tick, nothing when not done", () => {
+  assert.equal(wallSitSec(held(ex("Squat", [BLANK]), 90)), 90);
+  assert.equal(wallSitSec(ticked(ex("Squat", [BLANK]))), 120);
+  assert.equal(WALL_SIT_SEC, 120);
+  assert.equal(wallSitSec(ex("Squat", [BLANK])), null);
+  assert.equal(wallSitSec(held(ex("Squat", [BLANK]), 0)), null);
+});
+
+test("the time field offers his last wall sit after the same exercise", () => {
+  const older = sess("2026-11-01", "legs", [held(ex("Squat", [set(80, 6)]), 150), held(ex("Split Squat", [set(30, 8)]), 100)]);
+  const newer = sess("2026-11-03", "legs", [held(ex("Romanian Deadlift", [set(60, 8)]), 90)]);
+  const all = db(older, newer);
+  assert.equal(wallSitSuggestion(all, "Squat", TODAY), 150);
+  assert.equal(wallSitSuggestion(all, "split squat", TODAY), 100);
+});
+
+test("with none after that exercise it offers his latest wall sit, else 2 min", () => {
+  const older = sess("2026-11-01", "legs", [held(ex("Squat", [set(80, 6)]), 150)]);
+  const newer = sess("2026-11-03", "legs", [held(ex("Romanian Deadlift", [set(60, 8)]), 90)]);
+  assert.equal(wallSitSuggestion(db(older, newer), "Lunges", TODAY), 90);
+  assert.equal(wallSitSuggestion({}, "Squat", TODAY), 120);
+  assert.equal(wallSitSuggestion(db(sess("2026-11-03", "legs", [ticked(ex("Squat", [set(80, 6)]))])), "Squat", TODAY), 120);
+});
+
+test("the offered time only looks at earlier leg days", () => {
+  const today = sess(TODAY, "legs", [held(ex("Squat", [set(80, 6)]), 45)]);
+  const later = sess("2026-11-09", "legs", [held(ex("Squat", [set(80, 6)]), 60)]);
+  const before = sess("2026-11-01", "legs", [held(ex("Squat", [set(80, 6)]), 100)]);
+  assert.equal(wallSitSuggestion(db(today, later, before), "Squat", TODAY), 100);
+});
+
+test("a typed time stays on reload and when saved, but Start doesn't copy it", () => {
+  const s = db(sess(TODAY, "legs", [held(ex("Squat", [set(80, 6)]), 95)]));
+  assert.equal(tidy(s, TODAY)[sessionKey(TODAY, "legs")].exercises[0].wallsit, 95);
+  const saved = { ...sess("2026-11-04", "legs", [held(ex("Squat", [set(80, 6)]), 95)]), done: true };
+  assert.equal(tidy(db(saved), TODAY)[sessionKey("2026-11-04", "legs")].exercises[0].wallsit, 95);
+  const next = prefillFrom(saved, TODAY, "legs", db(saved));
+  assert.equal(next.exercises[0].wallsit, undefined);
+  assert.equal(wallSitSuggestion(db(saved), "Squat", TODAY), 95);
+});
+
+test("a wall sit time alone isn't logging anything, and changes no numbers", () => {
+  const s = sess(TODAY, "legs", [held(ex("Squat", [BLANK]), 120)]);
+  assert.equal(isEmptySession(s), true);
+  const plain = sess("2026-11-03", "legs", [ex("Squat", [set(80, 6)])]);
+  const timed = sess("2026-11-03", "legs", [held(ex("Squat", [set(80, 6)]), 150)]);
+  assert.deepEqual(weeklyTotals(db(timed), TODAY, 8), weeklyTotals(db(plain), TODAY, 8));
 });

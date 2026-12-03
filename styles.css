@@ -125,12 +125,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .pillbtn[disabled] { color: var(--muted); opacity: .4; cursor: default; }
 
 /* The 2 min wall sit: its own sunk pill between exercises. */
-.wsit { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 14px 0 9px; border-radius: 999px; background: var(--bg-sunk); box-shadow: var(--well); font-size: 13px; color: var(--ink-2); text-align: left; -webkit-user-select: none; user-select: none; }
+.wsit { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 0 12px 0 9px; border-radius: 999px; background: var(--bg-sunk); box-shadow: var(--well); font-size: 13px; color: var(--ink-2); }
+.wtick { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 44px; text-align: left; -webkit-user-select: none; user-select: none; }
+.wsec { -webkit-appearance: none; appearance: none; width: 58px; height: 32px; padding: 0 8px; border: 0; border-radius: 12px; background: var(--bg); box-shadow: 2px 2px 4px var(--shade), -1px -1px 3px var(--light); color: var(--muted); font: 300 16px var(--display); text-align: right; touch-action: manipulation; }
+.wsec:focus { outline: 1.5px solid var(--ink); outline-offset: 2px; color: var(--ink); }
+.wunit { font-size: 12px; color: var(--muted); }
 .blocks > .wsit { margin-block: -8px; }
 .wbox { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--bg); box-shadow: 2px 2px 4px var(--shade), -1px -1px 3px var(--light); color: transparent; }
 .wbox svg { width: 11px; height: 8px; }
-.wsit[aria-checked="true"] { color: var(--ink); font-weight: 500; }
-.wsit[aria-checked="true"] .wbox { background: var(--ink); box-shadow: none; color: var(--bg); }
+.wsit.on .wtick { color: var(--ink); font-weight: 500; }
+.wsit.on .wbox { background: var(--ink); box-shadow: none; color: var(--bg); }
+.wsit.on .wsec { color: var(--ink); }
 
 /* Only a name to remember, nothing to fill in */
 .reminder { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
