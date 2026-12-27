@@ -145,6 +145,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 /* ---------- adding an exercise ---------- */
 .exbar { display: flex; justify-content: space-between; gap: 10px; margin-top: 22px; padding-inline: 4px; }
 .exbar .add { margin-left: auto; }
+
+/* ---------- edit mode: every exercise and wall sit as a small bubble to drag ---------- */
+.exbar.edit { justify-content: flex-start; }
+.exbar .done { margin-left: auto; }
+.bubs { display: flex; flex-direction: column; gap: 14px; margin: 22px 0 0; padding: 0; list-style: none; }
+.bub { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; padding-left: 10px; border-radius: 999px; background: var(--bg); box-shadow: var(--raise-sm); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.bubname { flex: 1; min-width: 0; font: 300 14px/1.25 var(--display); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.bub.sit { min-height: 44px; background: var(--bg-sunk); box-shadow: var(--well); }
+.bub.sit .bubname { font: 400 13px/1.25 var(--body); letter-spacing: 0; color: var(--ink-2); }
+.grip { flex: none; align-self: stretch; width: 58px; display: grid; place-items: center; border-radius: 999px; color: var(--muted); cursor: grab; touch-action: none; } /* none: a finger on it drags instead of scrolling */
+.bubs.moving .bub { transition: transform .15s ease-out; }
+.bubs.moving .held { z-index: 2; transition: none; box-shadow: var(--raise); }
+.bubs.moving .held.sit { background: var(--bg-sunk); }
+.held .grip { color: var(--ink); cursor: grabbing; }
+.nobubs { margin: 26px 0 0; font-size: 14px; color: var(--ink-2); text-align: center; }
 .addform { margin-top: 22px; }
 .fld { display: block; }
 .fld .lbl { margin-bottom: 6px; padding-left: 4px; font-size: 13px; }
@@ -161,6 +176,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 /* ---------- not started yet: just the names, nothing to press but Start ---------- */
 .exlist { margin: 24px 0 0; padding: 0 6px; list-style: none; }
 .exlist li { padding-block: 9px; font: 300 15px/1.3 var(--display); letter-spacing: -.01em; color: var(--muted); }
+.exlist .sit { padding-block: 3px; font: 400 13px/1.3 var(--body); letter-spacing: 0; }
 
 /* ---------- after saving a workout ---------- */
 .saved { margin-top: 22px; }
@@ -228,6 +244,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
   .block { --cols: 12px minmax(0, 1fr) minmax(0, 1fr) 76px; padding: 12px; }
   .block.nokg { --cols: 12px minmax(0, 1fr) 76px; }
   .formbtns .chip { padding-inline: 12px; }
+  .exbar { gap: 8px; }
+  .exbar .chip { padding-inline: 9px; }
   .f { padding: 0 8px; font-size: 16px; }
   .last { font-size: 12px; }
 }

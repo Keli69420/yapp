@@ -51,9 +51,13 @@ export function isEmptySession(session) {
 
 const realSets = (exercise) => exercise.sets.filter((s) => !isEmptySet(s)).map((s) => ({ ...s }));
 
-// Abandoned sets go, but every exercise keeps at least one row. Reminders have none.
+// A wall sit bubble in his own order. It has no name, so it can never be mistaken for an
+// exercise, and no sets, so it never counts as one. `wallsit` holds the seconds once he did it.
+export const newSit = () => ({ name: "", unit: "sec", sit: true, sets: [] });
+
+// Abandoned sets go, but every exercise keeps at least one row. Reminders and wall sits have none.
 const tidySets = (exercise) => {
-  if (exercise.reminder) return { ...exercise, sets: [] };
+  if (exercise.reminder || exercise.sit) return { ...exercise, sets: [] };
   const kept = realSets(exercise);
   return { ...exercise, sets: kept.length ? kept : [blank()] };
 };
@@ -66,6 +70,7 @@ const listedFor = (type, exercise) => DEFAULTS[type]?.find((d) => exKey(d.name, 
 const asReminder = (d) => ({ name: d.name, unit: d.unit, reminder: true, sets: [], ...(d.reel && { reel: d.reel }) });
 
 function withKgRule(exercise, type) {
+  if (exercise.sit) return exercise;
   const listed = listedFor(type, exercise);
   if (listed?.reminder) return asReminder(listed);
   if (listed?.weighted) return { ...exercise, weighted: true };
@@ -124,9 +129,9 @@ export function tidy(sessions, today) {
 // follows as the seconds he held it (`wallsit: 90`); ones ticked before times existed are
 // `wallsit: true` and count as 2 min. It never counts as a set, a PR or progress.
 // Returns how many exercises from the top get one. If Calves is gone, it stops at whatever
-// comes after Calves in the default list.
+// comes after Calves in the default list. In his own order they are bubbles instead, so 0.
 export function wallSitCount(session) {
-  if (session.type !== "legs") return 0;
+  if (session.type !== "legs" || session.own) return 0;
   const names = DEFAULTS.legs.map((d) => d.name);
   const stop = new Set(names.slice(names.indexOf("Calves")).map((n) => n.toLowerCase()));
   const i = session.exercises.findIndex((e) => stop.has(e.name.trim().toLowerCase()));
@@ -136,25 +141,75 @@ export function wallSitCount(session) {
 export const WALL_SIT_SEC = 120;
 export const wallSitSec = (exercise) => (exercise.wallsit === true ? WALL_SIT_SEC : typeof exercise.wallsit === "number" && exercise.wallsit > 0 ? exercise.wallsit : null);
 
-// What the time field shows before he ticks it: his last wall sit after this exercise, else
-// his last wall sit at all, else 2 min.
-export function wallSitSuggestion(all, name, date) {
+// Where a wall sit is: after which exercise, and which one if there are several in a row.
+// An automatic pill is saved on its exercise, so there the item is the exercise itself.
+export function sitSpot(exercises, i) {
+  if (!exercises[i].sit) return { name: exercises[i].name, nth: 0 };
+  let before = i - 1;
+  while (before >= 0 && exercises[before].sit) before -= 1;
+  return { name: exercises[before]?.name ?? "", nth: i - before - 1 };
+}
+
+// What the time field shows before he ticks it: his last wall sit in this spot, else his last
+// wall sit at all, else 2 min.
+export function wallSitSuggestion(all, name, date, nth = 0) {
   const earlier = realSessions(all).filter((s) => s.type === "legs" && s.date < date).sort(byDate).reverse();
   const key = name.trim().toLowerCase();
   let latest = null;
   for (const session of earlier) {
-    for (const e of session.exercises) {
+    for (const [i, e] of session.exercises.entries()) {
       const sec = wallSitSec(e);
       if (sec == null) continue;
-      if (e.name.trim().toLowerCase() === key) return sec;
+      const spot = sitSpot(session.exercises, i);
+      if (spot.name.trim().toLowerCase() === key && spot.nth === nth) return sec;
       latest ??= sec;
     }
   }
   return latest ?? WALL_SIT_SEC;
 }
 
-// Leg day always starts with this and ends with its reminders, whatever the last session
-// did with them. The first one keeps its numbers if he has any.
+/* ---------- his own order ---------- */
+
+// The workout as a flat list of bubbles he can move: exercises, wall sits and Hips. Once he
+// changes it in edit mode the session keeps that list and is marked `own`.
+export function bubbles(session) {
+  if (session.own) return session.exercises;
+  const sits = wallSitCount(session);
+  return session.exercises.flatMap(({ wallsit, ...e }, i) => (i < sits ? [e, { ...newSit(), ...(wallsit && { wallsit }) }] : [e]));
+}
+
+export function moveBubble(list, from, to) {
+  const out = [...list];
+  const [moved] = out.splice(from, 1);
+  out.splice(Math.max(0, Math.min(to, out.length)), 0, moved);
+  return out;
+}
+
+// What gets saved when he changes the order: names and places only, never his numbers.
+export const orderOf = (exercises, date) => ({
+  date,
+  items: exercises.map(({ name, unit, weighted, sit, reminder }) => ({ name, unit, ...(weighted !== undefined && { weighted }), ...(sit && { sit }), ...(reminder && { reminder }) })),
+});
+
+// His order filled with the last workout's sets. An exercise that wasn't in it comes back
+// empty here, and fillEmpty() finds its numbers.
+function inOrder(items, copied, type) {
+  return items.map((i) => {
+    if (i.sit) return newSit();
+    if (i.reminder) return asReminder(listedFor(type, i) ?? i);
+    const sets = copied.find((e) => exKey(e.name, e.unit) === exKey(i.name, i.unit))?.sets ?? [];
+    return { ...i, sets: i.weighted === false ? sets.map((s) => ({ ...s, kg: null })) : sets };
+  });
+}
+
+// Taking an exercise out while training takes the wall sit after it along.
+export function removeExercise(session, i) {
+  const goes = session.exercises[i + 1]?.sit ? 2 : 1;
+  return session.exercises.filter((_, j) => j < i || j >= i + goes);
+}
+
+// Until he makes his own order, leg day always starts with this and ends with its reminders,
+// whatever the last session did with them. The first one keeps its numbers if he has any.
 const ALWAYS_FIRST = { legs: "Squat" };
 
 function pinEnds(exercises, type, date, all) {
@@ -172,18 +227,24 @@ function pinEnds(exercises, type, date, all) {
 // An exercise he left empty last time has nothing to copy: it brings back the last numbers he
 // really had, or else its default number of empty rows.
 function fillEmpty(exercise, type, date, all) {
-  if (exercise.reminder || !exercise.sets.every(isEmptySet)) return exercise;
+  if (exercise.reminder || exercise.sit || !exercise.sets.every(isEmptySet)) return exercise;
   const rows = listedFor(type, exercise)?.sets ?? DEFAULT_SETS;
   return { ...exercise, sets: newExercise(all, exercise.name, exercise.unit, date, exercise.weighted !== false, rows).sets };
 }
 
 // The copy-paste: a new session starting from the last one's exercises, sets and numbers,
-// exactly as he did them. He overtypes what changed.
-export function prefillFrom(last, date, type, all = {}) {
-  const exercises = last
-    ? last.exercises.map(tickOnExercise).map(tidySets).map(({ wallsit, ...e }) => e)
-    : DEFAULTS[type].map((d) => ({ name: d.name, unit: d.unit, weighted: d.weighted, sets: Array.from({ length: d.sets }, blank) }));
-  return { date, type, exercises: pinEnds(exercises, type, date, all).map((e) => fillEmpty(e, type, date, all)), note: "", updatedAt: null };
+// exactly as he did them. He overtypes what changed. `order` is what he last made in edit mode.
+// A workout done that day or later already has it, plus anything he changed since, so then the
+// workout is what counts.
+export function prefillFrom(last, date, type, all = {}, order = null) {
+  const copied = last ? last.exercises.map(tickOnExercise).map(tidySets).map(({ wallsit, ...e }) => e) : null;
+  const newOrder = Boolean(order) && (!last || last.date < order.date);
+  const own = newOrder || Boolean(last?.own);
+  let exercises;
+  if (newOrder) exercises = inOrder(order.items, copied ?? [], type);
+  else if (own) exercises = copied;
+  else exercises = pinEnds(copied ?? DEFAULTS[type].map((d) => ({ name: d.name, unit: d.unit, weighted: d.weighted, sets: Array.from({ length: d.sets }, blank) })), type, date, all);
+  return { date, type, ...(own && { own }), exercises: exercises.map((e) => fillEmpty(e, type, date, all)), note: "", updatedAt: null };
 }
 
 const realSessions = (all) => Object.values(all).filter((s) => !isEmptySession(s));
@@ -224,6 +285,12 @@ export function newExercise(all, name, unit, date, weighted, rows = DEFAULT_SETS
   return { name: before.name, unit, weighted, sets: weighted ? sets : sets.map((s) => ({ ...s, kg: null })) };
 }
 
+// What + exercise puts in the workout. Hips comes back as its reel button.
+export function addedExercise(all, type, { name, unit, weighted }, date) {
+  const listed = listedFor(type, { name, unit });
+  return listed?.reminder ? asReminder(listed) : newExercise(all, name, unit, date, weighted, listed?.sets);
+}
+
 // For the suggestions when he adds an exercise to this type.
 export function knownExercises(all, type) {
   const seen = new Map();
@@ -231,6 +298,7 @@ export function knownExercises(all, type) {
   for (const session of Object.values(all)) {
     if (session.type !== type) continue;
     for (const e of session.exercises) {
+      if (e.sit) continue;
       const key = exKey(e.name, e.unit);
       if (!seen.has(key)) seen.set(key, { name: e.name, unit: e.unit, weighted: Boolean(e.weighted) });
     }

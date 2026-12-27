@@ -6,7 +6,8 @@ import {
   fmtSet, parseNum, fmtDate, weekdayName, todayIso, migrateLegacy, weekStart, weeksAgo,
   weeksAgoLabel, weeklyTotals, exerciseStats, statsForType, sparkPoints, sessionSummary,
   reopenSession, stopSession, addPushups, weekPushups, dailyPushups, wallSitCount,
-  wallSitSec, wallSitSuggestion, WALL_SIT_SEC,
+  wallSitSec, wallSitSuggestion, WALL_SIT_SEC, bubbles, moveBubble, orderOf, removeExercise,
+  addedExercise, newSit, sitSpot,
 } from "../logic.js";
 
 const set = (kg, val) => ({ kg, val });
@@ -915,4 +916,156 @@ test("a wall sit time alone isn't logging anything, and changes no numbers", () 
   const plain = sess("2026-11-03", "legs", [ex("Squat", [set(80, 6)])]);
   const timed = sess("2026-11-03", "legs", [held(ex("Squat", [set(80, 6)]), 150)]);
   assert.deepEqual(weeklyTotals(db(timed), TODAY, 8), weeklyTotals(db(plain), TODAY, 8));
+});
+
+/* ---------- his own order: edit mode moves, adds and removes bubbles ---------- */
+
+const SIT = newSit();
+const look = (list) => list.map((e) => (e.sit ? "sit" : e.name));
+const lastLegs = sess("2026-11-03", "legs", [
+  { ...ex("Squat", [set(80, 6), set(70, 6)]), weighted: true, wallsit: 90 },
+  { ...ex("Split Squat", [set(20, 8)]), weighted: true },
+  { ...ex("Calves", [set(50, 10)]), weighted: true },
+  { name: "Hips", unit: "sec", reminder: true, sets: [] },
+]);
+const orderFor = (exercises, date = TODAY) => orderOf(exercises, date);
+
+test("bubbles: wall sits become items of their own, right where the pills were", () => {
+  assert.deepEqual(look(bubbles(lastLegs)), ["Squat", "sit", "Split Squat", "sit", "Calves", "Hips"]);
+  const push = prefillFrom(null, TODAY, "push");
+  assert.deepEqual(look(bubbles(push)), push.exercises.map((e) => e.name));
+});
+
+test("bubbles: a wall sit he already did keeps its time, and no exercise loses a number", () => {
+  const list = bubbles(lastLegs);
+  assert.equal(wallSitSec(list[1]), 90);
+  assert.equal(wallSitSec(list[3]), null);
+  assert.equal(list[0].wallsit, undefined);
+  assert.deepEqual(list[0].sets, [set(80, 6), set(70, 6)]);
+  assert.equal(lastLegs.exercises[0].wallsit, 90, "the logged session itself is untouched");
+});
+
+test("bubbles: once it's his own order it is used as it is", () => {
+  const own = { ...lastLegs, own: true, exercises: bubbles(lastLegs) };
+  assert.equal(bubbles(own), own.exercises);
+  assert.equal(wallSitCount(own), 0, "no automatic pills on top of his");
+});
+
+test("moveBubble moves one, keeps the rest in order, and leaves the old list alone", () => {
+  const list = ["a", "b", "c", "d"];
+  assert.deepEqual(moveBubble(list, 0, 2), ["b", "c", "a", "d"]);
+  assert.deepEqual(moveBubble(list, 3, 0), ["d", "a", "b", "c"]);
+  assert.deepEqual(moveBubble(list, 1, 1), list);
+  assert.deepEqual(moveBubble(list, 1, 99), ["a", "c", "d", "b"]);
+  assert.deepEqual(moveBubble(list, 1, -1), ["b", "a", "c", "d"]);
+  assert.deepEqual(list, ["a", "b", "c", "d"]);
+});
+
+test("an order made before Start is what Start gives him, with last time's numbers", () => {
+  const list = moveBubble(bubbles(prefillFrom(lastLegs, TODAY, "legs", db(lastLegs))), 4, 0);
+  const next = prefillFrom(lastLegs, TODAY, "legs", db(lastLegs), orderFor(list));
+  assert.deepEqual(look(next.exercises), ["Calves", "Squat", "sit", "Split Squat", "sit", "Hips"]);
+  assert.equal(next.own, true);
+  assert.deepEqual(next.exercises[0].sets, [set(50, 10)]);
+  assert.deepEqual(next.exercises[1].sets, [set(80, 6), set(70, 6)]);
+  assert.ok(next.exercises.filter((e) => e.sit).every((e) => wallSitSec(e) === null), "wall sits start unticked");
+  assert.deepEqual(hipsOf(next).reel, HIPS_REEL);
+});
+
+test("his order beats Squat first and Hips last, and stays that way every next time", () => {
+  const done = { ...sess(TODAY, "legs", [{ ...ex("Calves", [set(55, 10)]), weighted: true }, { ...SIT, wallsit: 100 }, { ...ex("Lunges", [set(20, 8)]), weighted: true }]), own: true };
+  const next = prefillFrom(done, "2026-11-12", "legs", db(lastLegs, done), orderFor(done.exercises));
+  assert.deepEqual(look(next.exercises), ["Calves", "sit", "Lunges"]);
+  assert.equal(next.own, true);
+  assert.equal(next.exercises[1].wallsit, undefined);
+});
+
+test("without his own order leg day still starts with Squat and ends with Hips", () => {
+  const next = prefillFrom(sess("2026-11-03", "legs", [ex("Calves", [set(50, 10)])]), TODAY, "legs");
+  assert.deepEqual(look(next.exercises), ["Squat", "Calves", "Hips"]);
+  assert.equal(next.own, undefined);
+});
+
+test("a workout done after the order was made wins, so what he changed while training counts", () => {
+  const order = orderFor([ex("Squat", []), SIT, ex("Calves", [])]);
+  const later = { ...sess(TODAY, "legs", [ex("Calves", [set(50, 10)]), ex("Squat", [set(80, 6)])]), own: true };
+  assert.deepEqual(look(prefillFrom(later, "2026-11-12", "legs", db(later), order).exercises), ["Calves", "Squat"]);
+});
+
+test("a stopped workout doesn't lose the order he made", () => {
+  const order = orderFor([ex("Calves", []), ex("Squat", [])]);
+  const all = { ...db(lastLegs), [sessionKey(TODAY, "legs")]: { ...sess(TODAY, "legs", [ex("Squat", [BLANK])]), own: true } };
+  const after = stopSession(all, sessionKey(TODAY, "legs"));
+  const last = lastSessionBefore(after, "legs", TODAY);
+  assert.deepEqual(look(prefillFrom(last, TODAY, "legs", after, order).exercises), ["Calves", "Squat"]);
+});
+
+test("an exercise he added to the order gets its old numbers, or its default blank rows", () => {
+  const older = sess("2026-10-20", "legs", [{ ...ex("Lunges", [set(24, 12)]), weighted: true }]);
+  const order = orderFor([{ ...ex("Lunges", []), weighted: true }, { ...ex("Step ups", []), weighted: true }, { ...ex("Wallsit", [], "sec"), weighted: true }]);
+  const next = prefillFrom(lastLegs, TODAY, "legs", db(older, lastLegs), order);
+  assert.deepEqual(next.exercises.map((e) => e.sets), [[set(24, 12)], [BLANK, BLANK], [BLANK]]);
+});
+
+test("the order remembers whether something has kg", () => {
+  const pull = sess("2026-11-03", "pull", [{ ...ex("Rows", [set(40, 8)]), weighted: true }]);
+  const next = prefillFrom(pull, TODAY, "pull", db(pull), orderFor([{ ...ex("Rows", []), weighted: false }]));
+  assert.equal(next.exercises[0].weighted, false);
+  assert.deepEqual(next.exercises[0].sets, [set(null, 8)]);
+});
+
+test("the saved order holds no numbers", () => {
+  const order = orderFor(bubbles(lastLegs));
+  assert.equal(order.date, TODAY);
+  assert.ok(order.items.every((i) => i.sets === undefined && i.wallsit === undefined));
+});
+
+test("an empty order gives an empty workout, not the default list", () => {
+  assert.deepEqual(prefillFrom(lastLegs, TODAY, "legs", db(lastLegs), orderFor([])).exercises, []);
+});
+
+test("his order survives a reload, today and once it's saved", () => {
+  const own = { ...sess(TODAY, "legs", [{ ...SIT, wallsit: 80 }, ex("Squat", [set(80, 6)]), { ...SIT }, { ...SIT }, ex("Calves", [set(50, 10)])]), own: true };
+  for (const s of [own, { ...own, done: true }]) {
+    const out = tidy(db(s), TODAY)[sessionKey(TODAY, "legs")];
+    assert.deepEqual(look(out.exercises), ["sit", "Squat", "sit", "sit", "Calves"]);
+    assert.equal(wallSitSec(out.exercises[0]), 80);
+    assert.deepEqual(out.exercises[0].sets, []);
+  }
+});
+
+test("wall sit bubbles count for nothing: no sets, PRs, progress or suggestions", () => {
+  const own = { ...sess(TODAY, "legs", [ex("Squat", [set(80, 6)]), { ...SIT, wallsit: 200 }]), own: true };
+  const all = db(own);
+  assert.equal(sessionSummary(all, own).sets, 1);
+  assert.deepEqual(statsForType(all, "legs", TODAY).map((s) => s.name), ["Squat"]);
+  assert.ok(knownExercises(all, "legs").every((e) => e.name));
+  assert.equal(isEmptySession({ ...own, exercises: [{ ...SIT, wallsit: 200 }] }), true);
+});
+
+test("taking an exercise out while training takes the wall sit after it along, never the one before", () => {
+  const own = { ...sess(TODAY, "legs", [ex("Squat", [BLANK]), SIT, ex("Calves", [BLANK]), SIT, SIT]), own: true };
+  assert.deepEqual(look(removeExercise(own, 2)), ["Squat", "sit", "sit"]);
+  assert.deepEqual(look(removeExercise(own, 0)), ["Calves", "sit", "sit"]);
+  assert.deepEqual(look(removeExercise(lastLegs, 0)), ["Split Squat", "Calves", "Hips"]);
+});
+
+test("adding Hips back gives the reel button, not an exercise with sets", () => {
+  const hips = addedExercise({}, "legs", { name: "hips", unit: "sec", weighted: true }, TODAY);
+  assert.deepEqual(hips.sets, []);
+  assert.deepEqual(hips.reel, HIPS_REEL);
+  assert.deepEqual(addedExercise({}, "legs", { name: "Lunges", unit: "reps", weighted: true }, TODAY), { name: "Lunges", unit: "reps", weighted: true, sets: [BLANK, BLANK] });
+});
+
+test("the offered wall sit time follows the spot, across old workouts and his own order", () => {
+  const own = { ...sess("2026-11-04", "legs", [{ ...SIT, wallsit: 60 }, ex("Squat", [set(80, 6)]), { ...SIT, wallsit: 110 }, { ...SIT, wallsit: 45 }]), own: true };
+  const all = db(lastLegs, own);
+  const at = (exercises, i) => { const { name, nth } = sitSpot(exercises, i); return wallSitSuggestion(all, name, TODAY, nth); };
+  const now = [SIT, ex("Squat", [BLANK]), SIT, SIT, ex("Calves", [BLANK]), SIT];
+  assert.equal(at(now, 0), 60, "at the very start");
+  assert.equal(at(now, 2), 110, "first one after Squat");
+  assert.equal(at(now, 3), 45, "second one after Squat");
+  assert.equal(at(now, 5), 60, "a new spot offers one from his latest workout");
+  assert.deepEqual(sitSpot([ex("Squat", [BLANK])], 0), { name: "Squat", nth: 0 }, "an automatic pill sits on its exercise");
+  assert.equal(wallSitSuggestion(db(lastLegs), "Squat", TODAY), 90);
 });

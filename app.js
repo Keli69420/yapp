@@ -1,9 +1,9 @@
 import {
   TYPES, sessionKey, exKey, isEmptySession, tidy, prefillFrom, lastSessionBefore,
-  nextLogged, lastExerciseBefore, knownExercises, newExercise, beats, fmtSet, fmtDate, parseNum,
+  nextLogged, lastExerciseBefore, knownExercises, addedExercise, beats, fmtSet, fmtDate, parseNum,
   weekdayName, todayIso, migrateLegacy, weeksAgoLabel, weeklyTotals, statsForType, sparkPoints,
   sessionSummary, reopenSession, stopSession, addPushups, weekPushups, dailyPushups, wallSitCount,
-  wallSitSec, wallSitSuggestion,
+  wallSitSec, wallSitSuggestion, sitSpot, newSit, bubbles, moveBubble, orderOf, removeExercise,
 } from "./logic.js";
 
 const KEY = "yapp.v2";
@@ -22,17 +22,19 @@ let today = todayIso();
 const loaded = load();
 let sessions = loaded.sessions;
 let pushups = loaded.pushups; // { "2026-11-04": 40 }, one number per day
+let orders = loaded.orders; // { legs: { date, items } }, the order he last made in edit mode
 let page = "log";
 let type = startingType(loaded.lastType);
 let date = today;
 let adding = null; // { name, unit } while the add-exercise form is open
+let editing = false; // edit mode: the workout as small bubbles to move, add and remove
 let pending = false;
 let timer = null;
 
 /* ---------- storage: this phone only ---------- */
 
-function write(data, lastType, counts) {
-  localStorage.setItem(KEY, JSON.stringify({ sessions: data, lastType, pushups: counts }));
+function write(data, lastType, counts, order) {
+  localStorage.setItem(KEY, JSON.stringify({ sessions: data, lastType, pushups: counts, orders: order }));
 }
 
 function read(key) {
@@ -44,7 +46,7 @@ function load() {
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.sessions) return { sessions: tidy(parsed.sessions, today), lastType: parsed.lastType, pushups: parsed.pushups ?? {} };
+      if (parsed && parsed.sessions) return { sessions: tidy(parsed.sessions, today), lastType: parsed.lastType, pushups: parsed.pushups ?? {}, orders: parsed.orders ?? {} };
     } catch { /* unreadable: fall through */ }
   }
   let fresh = null;
@@ -53,8 +55,8 @@ function load() {
     try { fresh = migrateLegacy(JSON.parse(legacy).days); } catch { /* unreadable: use the seed */ }
   }
   fresh = tidy(fresh ?? {}, today);
-  try { write(fresh, "legs", {}); } catch { /* same */ }
-  return { sessions: fresh, lastType: "legs", pushups: {} };
+  try { write(fresh, "legs", {}, {}); } catch { /* same */ }
+  return { sessions: fresh, lastType: "legs", pushups: {}, orders: {} };
 }
 
 // Whatever he is in the middle of today, otherwise whatever he picked last.
@@ -71,7 +73,7 @@ function persist() {
   clearTimeout(timer);
   timer = null;
   try {
-    write(sessions, type, pushups);
+    write(sessions, type, pushups, orders);
     pending = false;
     statusEl.textContent = "";
     return true;
@@ -105,6 +107,7 @@ const tri = (d) => `<svg viewBox="0 0 10 12" width="10" height="12" aria-hidden=
 const TRI_PREV = tri("M9 1v10L1 6z");
 const TRI_NEXT = tri("M1 1v10l8-5z");
 const TICK = `<svg viewBox="0 0 16 12" width="16" height="12" aria-hidden="true"><path d="M1.5 6.5 6 10.5 14.5 1.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const GRIP = `<svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M1 1h16M1 6h16M1 11h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const typeBar = () => `
@@ -136,14 +139,22 @@ function rowHtml(ex, i, j, set, lastSet) {
 }
 
 // Tick it to log the time shown, or type his own time, which ticks it too.
-function wallSitHtml(ex, i) {
-  const sec = wallSitSec(ex);
+// `i` is where the time is saved: the exercise it follows, or in his own order the bubble itself.
+function offeredSit(exercises, i) {
+  const { name, nth } = sitSpot(exercises, i);
+  return wallSitSuggestion(sessions, name, date, nth);
+}
+
+function wallSitHtml(exercises, i) {
+  const sec = wallSitSec(exercises[i]);
+  const { name, nth } = sitSpot(exercises, i);
+  const which = `Wall sit ${name ? `after ${esc(name)}` : "at the start"}${nth ? `, number ${nth + 1}` : ""}`;
   return `
     <div class="wsit${sec == null ? "" : " on"}">
-      <button class="wtick" type="button" role="checkbox" data-act="wallsit" data-ex="${i}" aria-checked="${sec != null}" aria-label="Wall sit after ${esc(ex.name)}">
+      <button class="wtick" type="button" role="checkbox" data-act="wallsit" data-ex="${i}" aria-checked="${sec != null}" aria-label="${which}">
         <span class="wbox">${TICK}</span><span>Wall sit</span>
       </button>
-      <input class="wsec" data-ex="${i}" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" aria-label="Wall sit after ${esc(ex.name)}, seconds" value="${sec ?? wallSitSuggestion(sessions, ex.name, date)}">
+      <input class="wsec" data-ex="${i}" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" aria-label="${which}, seconds" value="${sec ?? offeredSit(exercises, i)}">
       <span class="wunit">sec</span>
     </div>`;
 }
@@ -186,8 +197,49 @@ function blockHtml(ex, i) {
     </section>`;
 }
 
-function addFormHtml(session) {
-  const taken = new Set(session.exercises.map((e) => exKey(e.name, e.unit)));
+/* ---------- edit mode: his own order ---------- */
+
+// What Start would give him right now.
+const template = () => prefillFrom(lastSessionBefore(sessions, type, date), date, type, sessions, orders[type]);
+
+// The list edit mode works on: the workout he's in, or before Start the one Start would give him.
+const currentBubbles = () => bubbles(sessions[sessionKey(date, type)] ?? template());
+
+// Every change saves right away, like the rest of the app. Done only closes edit mode.
+function setBubbles(list) {
+  const session = sessions[sessionKey(date, type)];
+  if (session) {
+    session.exercises = list;
+    session.own = true;
+  }
+  orders[type] = orderOf(list, date);
+  changed();
+  render();
+}
+
+function bubbleHtml(e, i, list) {
+  const name = e.sit ? "Wall sit" : e.name;
+  return `
+    <li class="bub${e.sit ? " sit" : ""}">
+      <button class="chip x" type="button" data-act="rmbubble" data-i="${i}" aria-label="Remove ${esc(name)}">×</button>
+      <span class="bubname">${esc(name)}</span>
+      <button class="grip" type="button" data-i="${i}" aria-label="Move ${esc(name)}, ${i + 1} of ${list.length}. Drag it, or use the up and down arrow keys">${GRIP}</button>
+    </li>`;
+}
+
+function editHtml(list) {
+  return `
+    <div class="exbar edit">
+      <button class="chip" type="button" data-act="openadd">+ exercise</button>
+      ${type === "legs" ? `<button class="chip" type="button" data-act="addsit">+ wall sit</button>` : ""}
+      <button class="chip solid done" type="button" data-act="editdone">Done</button>
+    </div>
+    ${adding ? addFormHtml(list) : ""}
+    ${list.length ? `<ol class="bubs">${list.map(bubbleHtml).join("")}</ol>` : `<p class="nobubs">Nothing in here yet.</p>`}`;
+}
+
+function addFormHtml(exercises) {
+  const taken = new Set(exercises.map((e) => exKey(e.name, e.unit)));
   const options = knownExercises(sessions, type).filter((e) => !taken.has(exKey(e.name, e.unit)));
   return `
     <form class="block addform" id="addform" novalidate>
@@ -249,7 +301,8 @@ function renderLog() {
   const next = nextLogged(sessions, type, date, today);
   const ghost = !session;
   const finished = Boolean(session?.done) && date === today;
-  const shown = session ?? prefillFrom(last, date, type, sessions);
+  const shown = session ?? template();
+  const canEdit = date === today && !finished;
 
   main.innerHTML = `
     <section class="hero">
@@ -268,24 +321,27 @@ function renderLog() {
     </section>
     ${counterHtml()}
     ${typeBar()}
-    ${ghost ? `<button class="start" type="button" data-act="start"><span>${last ? "Start from last time" : "Start"}</span><span class="knob">${TRI_NEXT}</span></button>` : ""}
+    ${editing && canEdit ? editHtml(bubbles(shown)) : `
+    ${ghost ? `<button class="start" type="button" data-act="start"><span>${last ? "Start from last time" : "Start"}</span><span class="knob">${TRI_NEXT}</span></button>
+      <div class="exbar"><button class="chip add" type="button" data-act="edit">Edit order</button></div>` : ""}
     ${ghost || adding || finished ? "" : `
       <div class="exbar">
-        ${date === today ? `<button class="chip" type="button" data-act="stop" data-confirm="${session.saved ? "Tap again to undo edits" : "Tap again to discard"}">${session.saved ? "Stop editing" : "Stop workout"}</button>` : ""}
+        ${date === today ? `<button class="chip" type="button" data-act="stop" data-confirm="${session.saved ? "Undo edits?" : "Discard?"}">${session.saved ? "Stop editing" : "Stop workout"}</button>
+          <button class="chip" type="button" data-act="edit">Edit order</button>` : ""}
         <button class="chip add" type="button" data-act="openadd">+ exercise</button>
       </div>`}
-    ${adding && session ? addFormHtml(session) : ""}
-    ${ghost ? `<ul class="exlist">${shown.exercises.map((ex) => `<li>${esc(ex.name)}</li>`).join("")}</ul>` : ""}
+    ${adding && session ? addFormHtml(session.exercises) : ""}
+    ${ghost ? `<ul class="exlist">${shown.exercises.map((ex) => (ex.sit ? `<li class="sit">Wall sit</li>` : `<li>${esc(ex.name)}</li>`)).join("")}</ul>` : ""}
     ${ghost ? "" : finished ? savedCardHtml(session) : `
       <div class="blocks">
-        ${shown.exercises.map((ex, i) => blockHtml(ex, i) + (i < wallSitCount(shown) ? wallSitHtml(ex, i) : "")).join("")}
+        ${shown.exercises.map((ex, i) => (ex.sit ? "" : blockHtml(ex, i)) + (ex.sit || i < wallSitCount(shown) ? wallSitHtml(shown.exercises, i) : "")).join("")}
       </div>`}
     ${ghost || finished ? "" : `
       <label class="notes"><span>Notes</span><textarea id="note" rows="2">${esc(session.note ?? "")}</textarea></label>
       ${date === today ? `
         <button class="start" type="button" data-act="finish"><span>Save workout</span><span class="knob">${TICK}</span></button>
         <p class="formerr center" id="finisherr" role="alert"></p>` : ""}
-      ${date !== today || session.saved ? `<button class="textbtn" type="button" data-act="delete">Delete this session</button>` : ""}`}`;
+      ${date !== today || session.saved ? `<button class="textbtn" type="button" data-act="delete">Delete this session</button>` : ""}`}`}`;
 }
 
 /* ---------- page two: progress ---------- */
@@ -402,12 +458,14 @@ function armed(btn, label) {
   if (btn.dataset.armed) return true;
   const was = btn.textContent;
   btn.dataset.armed = "1";
+  btn.style.minWidth = `${btn.offsetWidth}px`; // never shrinks, so the second tap lands on it too
   btn.textContent = label;
   btn.classList.add("armed");
   setTimeout(() => {
     if (!btn.isConnected) return;
     delete btn.dataset.armed;
     btn.textContent = was;
+    btn.style.minWidth = "";
     btn.classList.remove("armed");
   }, ARMED_MS);
   return false;
@@ -461,16 +519,18 @@ main.addEventListener("click", (e) => {
     type = btn.dataset.type;
     date = today;
     adding = null;
-    try { write(sessions, type, pushups); } catch { /* remembering the tab is not worth an error */ }
+    editing = false;
+    try { write(sessions, type, pushups, orders); } catch { /* remembering the tab is not worth an error */ }
     render();
   } else if (act === "go") {
     flush();
     date = btn.dataset.to;
     adding = null;
+    editing = false;
     render();
     document.body.scrollTo(0, 0);
   } else if (act === "start") {
-    sessions[key] = prefillFrom(lastSessionBefore(sessions, type, date), date, type, sessions);
+    sessions[key] = template();
     changed();
     render();
     // Ask the browser not to clear this site's storage when space runs low.
@@ -486,7 +546,7 @@ main.addEventListener("click", (e) => {
     const pill = btn.closest(".wsit");
     const field = pill.querySelector(".wsec");
     if (wallSitSec(ex) != null) delete ex.wallsit;
-    else ex.wallsit = parseNum(field.value) || wallSitSuggestion(sessions, ex.name, date);
+    else ex.wallsit = parseNum(field.value) || offeredSit(session.exercises, Number(btn.dataset.ex));
     if (ex.wallsit) field.value = ex.wallsit;
     showWallSit(pill, ex);
     changed();
@@ -506,7 +566,7 @@ main.addEventListener("click", (e) => {
     focusField(ex, sets.length - 1);
   } else if (act === "rm") {
     if (!armed(btn, "Remove?")) return;
-    session.exercises.splice(Number(btn.dataset.ex), 1);
+    session.exercises = removeExercise(session, Number(btn.dataset.ex));
     if (!session.exercises.length) delete sessions[key];
     changed();
     render();
@@ -545,6 +605,20 @@ main.addEventListener("click", (e) => {
     persist();
     render();
     document.body.scrollTo(0, 0);
+  } else if (act === "edit") {
+    editing = true;
+    adding = null;
+    render();
+  } else if (act === "editdone") {
+    editing = false;
+    adding = null;
+    render();
+  } else if (act === "addsit") {
+    setBubbles([newSit(), ...currentBubbles()]);
+  } else if (act === "rmbubble") {
+    if (!armed(btn, "Remove?")) return;
+    const i = Number(btn.dataset.i);
+    setBubbles(currentBubbles().filter((_, j) => j !== i));
   } else if (act === "openadd") {
     adding = { name: "", unit: "reps", weighted: type === "legs" };
     render();
@@ -578,15 +652,25 @@ main.addEventListener("submit", (e) => {
   const { unit, weighted } = adding;
   adding = null;
   const session = sessions[sessionKey(date, type)];
-  const found = session.exercises.findIndex((x) => exKey(x.name, x.unit) === exKey(name, unit));
+  const list = editing ? currentBubbles() : session.exercises;
+  const found = list.findIndex((x) => exKey(x.name, x.unit) === exKey(name, unit));
   if (found !== -1) {
     // Already in this session: take him there instead of adding it twice.
     render();
+    if (editing) {
+      main.querySelectorAll(".bub")[found].scrollIntoView({ block: "center" });
+      return;
+    }
     main.querySelector(`[data-block="${found}"]`)?.scrollIntoView({ block: "center" });
     focusField(found, 0);
     return;
   }
-  session.exercises.unshift(newExercise(sessions, name, unit, date, weighted));
+  const added = addedExercise(sessions, type, { name, unit, weighted }, date);
+  if (editing) {
+    setBubbles([added, ...list]);
+    return;
+  }
+  list.unshift(added);
   changed();
   render();
   focusField(0, 0);
@@ -652,9 +736,99 @@ main.addEventListener("focusout", (e) => {
   if (e.target.matches(".f") && parseNum(e.target.value) === null) e.target.value = "";
   // A wall sit time he cleared goes back to the suggestion, unticked.
   if (e.target.matches(".wsec") && !parseNum(e.target.value)) {
-    const ex = sessions[sessionKey(date, type)]?.exercises[Number(e.target.dataset.ex)];
-    if (ex) e.target.value = wallSitSuggestion(sessions, ex.name, date);
+    const list = sessions[sessionKey(date, type)]?.exercises;
+    const i = Number(e.target.dataset.ex);
+    if (list?.[i]) e.target.value = offeredSit(list, i);
   }
+});
+
+/* ---------- dragging a bubble ---------- */
+
+const EDGE_TOP = 80; // drag this close to the top or bottom and the page scrolls along
+const EDGE_BOTTOM = 130; // clear of the page switch
+const SCROLL_STEP = 9;
+let drag = null;
+
+main.addEventListener("pointerdown", (e) => {
+  const grip = e.target.closest(".grip");
+  if (!grip || drag || e.button) return;
+  e.preventDefault(); // dragging, not selecting text
+  const rows = [...grip.closest(".bubs").children];
+  const from = Number(grip.dataset.i);
+  const gap = rows.length > 1 ? rows[1].offsetTop - rows[0].offsetTop - rows[0].offsetHeight : 0;
+  drag = {
+    id: e.pointerId, grip, rows, from, to: from,
+    y: e.clientY, startY: e.clientY, startScroll: document.body.scrollTop,
+    boxes: rows.map((r) => ({ top: r.offsetTop, height: r.offsetHeight })),
+    space: rows[from].offsetHeight + gap,
+  };
+  grip.setPointerCapture(e.pointerId);
+  rows[from].classList.add("held");
+  rows[from].parentElement.classList.add("moving");
+  requestAnimationFrame(scrollAtEdge);
+});
+
+// The held bubble follows the finger and the others step aside to show where it lands.
+function followFinger() {
+  const { rows, from, boxes, space } = drag;
+  const moved = drag.y - drag.startY + document.body.scrollTop - drag.startScroll;
+  const top = boxes[from].top + moved;
+  const bottom = top + boxes[from].height;
+  const middle = (b) => b.top + b.height / 2;
+  let to = from;
+  rows.forEach((row, i) => {
+    if (i === from) return;
+    const up = i > from && bottom > middle(boxes[i]);
+    const down = i < from && top < middle(boxes[i]);
+    if (up) to += 1;
+    if (down) to -= 1;
+    row.style.transform = up ? `translateY(${-space}px)` : down ? `translateY(${space}px)` : "";
+  });
+  drag.to = to;
+  rows[from].style.transform = `translateY(${moved}px)`;
+}
+
+function scrollAtEdge() {
+  if (!drag) return;
+  const step = drag.y < EDGE_TOP ? -SCROLL_STEP : drag.y > window.innerHeight - EDGE_BOTTOM ? SCROLL_STEP : 0;
+  if (step && drag.y !== drag.startY) {
+    const list = drag.rows[0].parentElement.getBoundingClientRect();
+    // Stop once the end of the list is in view, so he can't scroll off into nothing.
+    if (step < 0 ? list.top < EDGE_TOP : list.bottom > window.innerHeight - EDGE_BOTTOM) {
+      document.body.scrollTop += step;
+      followFinger();
+    }
+  }
+  requestAnimationFrame(scrollAtEdge);
+}
+
+main.addEventListener("pointermove", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  drag.y = e.clientY;
+  followFinger();
+});
+
+function drop(e, keep) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { from, to, grip } = drag;
+  const still = grip.isConnected;
+  drag = null;
+  if (keep && still && to !== from) setBubbles(moveBubble(currentBubbles(), from, to));
+  else render();
+}
+main.addEventListener("pointerup", (e) => drop(e, true));
+main.addEventListener("pointercancel", (e) => drop(e, false));
+
+main.addEventListener("keydown", (e) => {
+  const grip = e.target.closest(".grip");
+  if (!grip || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+  e.preventDefault();
+  const from = Number(grip.dataset.i);
+  const list = currentBubbles();
+  const to = from + (e.key === "ArrowUp" ? -1 : 1);
+  if (to < 0 || to >= list.length) return;
+  setBubbles(moveBubble(list, from, to));
+  main.querySelector(`.grip[data-i="${to}"]`).focus();
 });
 
 pagesEl.addEventListener("click", (e) => {
@@ -663,6 +837,7 @@ pagesEl.addEventListener("click", (e) => {
   flush();
   page = btn.dataset.page;
   adding = null;
+  editing = false;
   render();
   document.body.scrollTo(0, 0);
 });
