@@ -36,6 +36,17 @@ Open the link in Safari, then **⋯ → Share → View More → Add to Home Scre
 - **Sets:** **− set +** on each exercise removes the last set or adds one. Every exercise keeps at least one.
 - **kg:** each exercise has a `weighted` flag. In Push and Pull only Weighted pull ups and 1 arm pull up, machine have kg; new exercises there start without it, and **With kg** in the add form turns it on. All of Legs has kg.
 
+## Telling him what's new
+
+After an update, the next time the app opens on the new version it shows a popup: the version and what changed. If he missed a few, it shows them all, newest first. **Got it** (or a tap beside it) closes it for good. A fresh install sees nothing until the next update.
+
+**Every change needs this, in the same commit:**
+
+1. Add an entry at the top of `UPDATES` in `updates.js`: next version (1.1, 1.2, …), today's date, and what he can do now in plain words.
+2. Set `VERSION` at the top of `app.js` to the same number.
+
+The tests fail if the two don't match, or if the app changed and there is no new entry. The version he last saw is kept on his phone under `yapp.seen`.
+
 ## How to change things
 
 Tell Claude what to change. Everything worth changing is in one of these:
@@ -45,6 +56,7 @@ Tell Claude what to change. Everything worth changing is in one of these:
 | Starting exercise lists for Push, Pull, Legs, and which have kg | `DEFAULTS` at the top of `logic.js` |
 | The reel the Hips button opens | `HIPS_REEL` at the top of `logic.js` |
 | What counts as better | `beats()` in `logic.js` |
+| What the update popup says | `UPDATES` in `updates.js`, and `VERSION` at the top of `app.js` |
 | How many weeks the charts show | `WEEKS` at the top of `app.js` |
 | Colors, shadows, fonts | top of `styles.css` |
 | Logo and app icon | `logo/logo.svg`, `icon.svg` and the shapes in `tools/make_icon.py`, which writes the PNGs |
@@ -54,7 +66,7 @@ Tell Claude what to change. Everything worth changing is in one of these:
 **Before pushing:**
 
 ```bash
-node --test tests/logic.test.mjs
+node --test tests/*.test.mjs
 ```
 
 **To preview locally:**

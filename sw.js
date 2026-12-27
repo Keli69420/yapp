@@ -2,7 +2,7 @@
 // and falls back to the saved copy after 1.5 s so a bad gym signal can't hang it.
 // Only the page's own files and fonts pass through here. His logs never do.
 const CACHE = "yapp-v3";
-const SHELL = ["./", "./index.html", "./styles.css", "./logic.js", "./app.js", "./manifest.webmanifest", "./icon.svg", "./icon-180.png"];
+const SHELL = ["./", "./index.html", "./styles.css", "./logic.js", "./app.js", "./updates.js", "./manifest.webmanifest", "./icon.svg", "./icon-180.png"];
 const TIMEOUT_MS = 1500;
 const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 

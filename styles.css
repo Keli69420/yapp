@@ -188,6 +188,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .savedname { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .savednext { margin: 14px 0 0; padding-left: 4px; font-size: 13px; color: var(--ink-2); }
 
+/* ---------- what's new, after an update ---------- */
+.news { width: min(420px, calc(100% - 36px)); max-width: none; max-height: calc(100% - 120px); padding: 0; border: 0; border-radius: 34px; background: var(--bg); color: var(--ink); box-shadow: 0 18px 50px rgba(0, 0, 0, .3); overflow: hidden; }
+.news[open] { display: flex; }
+.news::backdrop { background: rgba(20, 20, 20, .4); }
+.newsin { display: flex; flex-direction: column; width: 100%; min-height: 0; padding: 24px 18px 18px; }
+.newslist { min-height: 0; padding-inline: 6px; overflow-y: auto; overscroll-behavior: contain; }
+.news h2 { margin: 0; font-weight: 400; outline: none; }
+.news h3 { margin: 2px 0 0; font: 200 28px/1.2 var(--display); letter-spacing: -.02em; }
+.news ul { margin: 14px 0 0; padding: 0; list-style: none; }
+.news li { position: relative; padding-left: 16px; font-size: 15px; line-height: 1.45; }
+.news li + li { margin-top: 10px; }
+.news li::before { content: ""; position: absolute; left: 2px; top: .6em; width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
+.news ul + h3 { margin-top: 24px; font-size: 20px; }
+.news .start { flex: none; }
+
 /* ---------- notes ---------- */
 .notes { display: block; margin-top: 22px; padding: 16px; border-radius: 30px; box-shadow: var(--raise); }
 .notes span { display: block; margin-bottom: 10px; padding-left: 4px; font: 300 15px/1.25 var(--display); letter-spacing: -.01em; }

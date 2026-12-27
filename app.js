@@ -6,7 +6,9 @@ import {
   wallSitSec, wallSitSuggestion, sitSpot, newSit, bubbles, moveBubble, orderOf, removeExercise,
 } from "./logic.js";
 
+const VERSION = "1.1"; // the newest entry in updates.js
 const KEY = "yapp.v2";
+const SEEN_KEY = "yapp.seen"; // the version whose popup he has closed
 const LEGACY_KEY = "legs.v1"; // the first version's data. Read once, never deleted.
 const SAVE_DELAY_MS = 300;
 const ARMED_MS = 3000;
@@ -19,6 +21,7 @@ const statusEl = document.getElementById("status");
 const pagesEl = document.getElementById("pages");
 
 let today = todayIso();
+const firstOpen = read(KEY) === null && read(LEGACY_KEY) === null;
 const loaded = load();
 let sessions = loaded.sessions;
 let pushups = loaded.pushups; // { "2026-11-04": 40 }, one number per day
@@ -863,6 +866,45 @@ window.addEventListener("pageshow", checkRollover);
 setInterval(checkRollover, 60000);
 
 render();
+
+/* ---------- what's new, once after each update ---------- */
+
+function markSeen() {
+  try { localStorage.setItem(SEEN_KEY, VERSION); } catch { /* storage blocked: nothing to remember it with */ }
+}
+
+// Loaded on the side, so if this file can't be reached the workout log still opens.
+async function showUpdates() {
+  const { UPDATES, unseenUpdates } = await import("./updates.js");
+  const news = unseenUpdates(UPDATES, VERSION, read(SEEN_KEY));
+  if (!news.length) return;
+  const box = document.createElement("dialog");
+  box.className = "news";
+  box.setAttribute("aria-labelledby", "newstitle");
+  box.innerHTML = `
+    <div class="newsin">
+      <div class="newslist">
+        <h2 class="lbl" id="newstitle" tabindex="-1" autofocus>Yapp was updated</h2>
+        ${news.map((u) => `
+          <h3>Version ${esc(u.version)}</h3>
+          <ul>${u.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>`).join("")}
+      </div>
+      <button class="start" type="button"><span>Got it</span><span class="knob">${TICK}</span></button>
+    </div>`;
+  box.addEventListener("click", (e) => {
+    if (e.target === box || e.target.closest("button")) box.close(); // the button, or a tap beside the popup
+  });
+  box.addEventListener("close", () => {
+    markSeen();
+    box.remove();
+  });
+  document.body.append(box);
+  box.showModal();
+}
+
+// A fresh install has nothing to compare with, so the first popup comes with the next update.
+if (firstOpen) markSeen();
+else showUpdates().catch(() => {});
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
